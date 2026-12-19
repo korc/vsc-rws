@@ -356,6 +356,9 @@ onefile-websrv -listen 127.0.0.1:18080 -map '/dav/=webdav:/tmp/rws-davtest'
         warning; denoland/setup-deno@v2 already current.
   - [x] CI node-version 20 → 24 (Node 20 EOL since April 2026; 24
         matches the runner baseline the actions use).
+  - [x] Tag builds (v*) also create a GitHub Release with the vsix
+        attached (`gh release create`, contents: write), per user
+        request 2026-12-19.
 - [x] Investigated CI npm warning "@secretlint/secretlint-rule-preset-
       recommend deprecated": originates in @vscode/vsce@4.1.1's
       transitive deps (preset deprecated upstream in favour of being
