@@ -334,6 +334,11 @@ onefile-websrv -listen 127.0.0.1:18080 -map '/dav/=webdav:/tmp/rws-davtest'
       triggers: push to main, v* tags, workflow_dispatch.
       (.github/workflows/package-vsix.yml; runs once the repo has a
       GitHub remote.)
+  - [x] Bump actions to current majors (checkout/setup-node/
+        upload-artifact @v7) after the GitHub Node.js 20 deprecation
+        warning; denoland/setup-deno@v2 already current.
+  - [x] CI node-version 20 → 24 (Node 20 EOL since April 2026; 24
+        matches the runner baseline the actions use).
 - [x] Security review (2026-12-19): manual pass + automated lint/semgrep;
       fix findings:
   - [x] strip Basic-auth credentials on cross-origin redirects
