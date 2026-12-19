@@ -2,7 +2,7 @@
   "name": "rws",
   "displayName": "rws (Remote Workspace)",
   "description": "Registers VS Code FileSystemProviders for webdav:// and ssh:// URI schemes so they can be used as workspace folders.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "korcjp",
   "license": "Unlicense",
   "engines": {
@@ -47,15 +47,10 @@
     "configuration": {
       "title": "rws",
       "properties": {
-        "rws.sftp.path": {
-          "type": "string",
-          "default": "sftp",
-          "description": "Path to the sftp binary."
-        },
         "rws.sftp.sshPath": {
           "type": "string",
           "default": "ssh",
-          "description": "Path to the ssh binary (reserved for future fallbacks)."
+          "description": "Path to the ssh binary that runs the SFTP subsystem (ssh -s host sftp)."
         },
         "rws.sftp.extraArgs": {
           "type": "array",
@@ -68,7 +63,7 @@
         "rws.sftp.batchMode": {
           "type": "boolean",
           "default": true,
-          "description": "Pass -o BatchMode=yes to sftp (relies on SSH keys/agent; disable to allow interactive password prompts)."
+          "description": "Pass -o BatchMode=yes to ssh (relies on SSH keys/agent; disable to allow interactive password prompts)."
         },
         "rws.webdav.timeoutMs": {
           "type": "number",

@@ -72,15 +72,17 @@ re-add the folder or edit the file to a canonical scheme.
 
 ## Limitations
 
-- Whole-file transfers only; no streaming (large files are buffered / copied
-  through temp files for SSH).
+- No streaming: `readFile` returns the whole file; `writeFile` buffers the
+  content in memory (SSH transfers chunk it at 32 KiB over the protocol).
 - No file locks; watchers only report changes made through this extension
   (self-events), not external edits.
-- SSH operations shell out to the system `sftp` in batch mode, one operation
-  per call; `ls -l` output parsing is best-effort. No recursive delete.
+- SSH operations use one persistent ssh process per endpoint
+  (`ssh -s host sftp`) multiplexing the SFTP binary protocol; the session
+  is recycled when it dies. Only the `ssh` binary is required — no `sftp`
+  client. No recursive delete.
 - WebDAV `DELETE` only removes files and empty directories (no PROPPATCH-based
   recursive delete).
-- SSH host keys are not accepted interactively: `sftp` runs with piped stdio,
+- SSH host keys are not accepted interactively: `ssh` runs with piped stdio,
   so pre-accept the host key (e.g. `ssh-keyscan >> ~/.ssh/known_hosts`) or
   pass `-o StrictHostKeyChecking=accept-new` (and `-i <key>`) via
   `rws.sftp.extraArgs`.

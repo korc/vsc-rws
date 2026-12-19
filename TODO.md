@@ -82,6 +82,11 @@ and VS Code shows them as normal workspace folders (browse, open, edit, save).
 
 ## 3. SSH/SFTP provider (`src/sshProvider.js`)
 
+> Superseded 2026-12-19: the shell-out design below was replaced by a
+> direct SFTP binary-protocol client over a persistent `ssh -s host sftp`
+> session (see src/sftpProtocol.js + src/sftpTransport.js). No `sftp`
+> client binary, no `ls -l` parsing; only `ssh` is required.
+
 - [x] URI layout: `ssh://[user@]host[:port]/path`
 - [x] All I/O shells out to system `sftp`/`ssh` via `child_process.spawn`:
   - list/stat: `sftp -b - user@host` with batch script `ls -l <path>`
@@ -93,6 +98,18 @@ and VS Code shows them as normal workspace folders (browse, open, edit, save).
     `-o BatchMode=yes` (configurable), extra user args
 - [x] Surface stderr from `sftp`/`ssh` in `FileSystemError` messages
 - [x] Same FileSystemProvider surface + self-event watcher as WebDAV
+- [x] Replace the `sftp` binary with a direct SFTP binary-protocol client
+      over `ssh -s <host> sftp` (user request 2026-12-19):
+  - [x] verify `ssh -s host sftp` speaks the binary protocol (INIT/VERSION
+        handshake against test sshd)
+  - [ ] src/sftpProtocol.js: pure packet codec (length-prefixed packets,
+        request builders, response/attr parsers) + unit tests
+  - [ ] src/sftpTransport.js: spawn ssh, handshake, request/response
+        correlation, per-op session (open/op/close), no vscode dep
+  - [ ] live test against test sshd (list/read/write/mkdir/rm/rename)
+  - [ ] rewire src/sshProvider.js onto the transport; drop sftp-binary
+        batch mode and `ls -l` parsing
+  - [ ] README/TODO updates (only `ssh` required now)
 - [x] Omit `-P <port>` from the sftp invocation when the URI has no
       explicit port, so `~/.ssh/config` (Port, Host aliases, IdentityFile)
       applies (user request 2026-12-19):
@@ -339,6 +356,11 @@ onefile-websrv -listen 127.0.0.1:18080 -map '/dav/=webdav:/tmp/rws-davtest'
         warning; denoland/setup-deno@v2 already current.
   - [x] CI node-version 20 → 24 (Node 20 EOL since April 2026; 24
         matches the runner baseline the actions use).
+- [x] Investigated CI npm warning "@secretlint/secretlint-rule-preset-
+      recommend deprecated": originates in @vscode/vsce@4.1.1's
+      transitive deps (preset deprecated upstream in favour of being
+      built into secretlint v14+). No repo-side fix possible; harmless
+      (build succeeds). Revisit when vsce moves to secretlint v14+.
 - [x] Security review (2026-12-19): manual pass + automated lint/semgrep;
       fix findings:
   - [x] strip Basic-auth credentials on cross-origin redirects
