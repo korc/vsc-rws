@@ -1,0 +1,12 @@
+# Minimal sshd config for rws SSH/SFTP provider testing (runs as normal user).
+Port 2222
+ListenAddress 127.0.0.1
+HostKey /home/user/workspace/vsc-rws/test-sshd/ssh_host_ed25519_key
+AuthorizedKeysFile /home/user/workspace/vsc-rws/test-sshd/authorized_keys
+PidFile none
+UsePAM no
+StrictModes no
+PermitRootLogin no
+PasswordAuthentication no
+PubkeyAuthentication yes
+Subsystem sftp internal-sftp

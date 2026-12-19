@@ -1,0 +1,19 @@
+#!/bin/sh
+# Minimal npm shim for running @vscode/vsce under deno on a node-less
+# machine. vsce shells out to:
+#   npm -v                                          (check npm exists)
+#   npm list --production --parseable --depth=...  (dependency dirs)
+# For `list`, vsce keeps only absolute-path stdout lines and globs each
+# as a dependency root; with no dependencies, printing the cwd is enough.
+case "$1" in
+  -v | --version)
+    echo "10.9.0"
+    ;;
+  list | ls)
+    pwd
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+exit 0

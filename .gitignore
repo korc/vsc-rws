@@ -1,0 +1,9 @@
+node_modules/
+*.vsix
+.vscode-test/
+# local audit/test workspace files — never commit these
+*.code-workspace
+# local draft commit message (AGENTS.md workflow) — never commit
+.gitmessage
+test-sshd/id_ed25519
+test-sshd/ssh_host_ed25519_key

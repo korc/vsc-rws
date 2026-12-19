@@ -1,0 +1,121 @@
+{
+  "name": "rws",
+  "displayName": "rws (Remote Workspace)",
+  "description": "Registers VS Code FileSystemProviders for webdav:// and ssh:// URI schemes so they can be used as workspace folders.",
+  "version": "0.0.1",
+  "publisher": "korcjp",
+  "license": "Unlicense",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "webdav",
+    "webdavs",
+    "dav",
+    "ssh",
+    "sftp",
+    "remote",
+    "remote workspace",
+    "virtual filesystem",
+    "filesystem provider",
+    "workspace folders"
+  ],
+  "activationEvents": [
+    "onFileSystem:http",
+    "onFileSystem:https",
+    "onFileSystem:sftp"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "rws.addWebdavFolder",
+        "title": "Add WebDAV Folder to Workspace…"
+      },
+      {
+        "command": "rws.addSshFolder",
+        "title": "Add SSH Folder to Workspace…"
+      },
+      {
+        "command": "rws.removeRemoteFolders",
+        "title": "Remove Remote Folders from Workspace"
+      }
+    ],
+    "configuration": {
+      "title": "rws",
+      "properties": {
+        "rws.sftp.path": {
+          "type": "string",
+          "default": "sftp",
+          "description": "Path to the sftp binary."
+        },
+        "rws.sftp.sshPath": {
+          "type": "string",
+          "default": "ssh",
+          "description": "Path to the ssh binary (reserved for future fallbacks)."
+        },
+        "rws.sftp.extraArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra arguments passed to every sftp invocation."
+        },
+        "rws.sftp.batchMode": {
+          "type": "boolean",
+          "default": true,
+          "description": "Pass -o BatchMode=yes to sftp (relies on SSH keys/agent; disable to allow interactive password prompts)."
+        },
+        "rws.webdav.timeoutMs": {
+          "type": "number",
+          "default": 15000,
+          "description": "HTTP request timeout in milliseconds for the WebDAV provider."
+        },
+        "rws.webdav.uriOptions": {
+          "type": "object",
+          "default": {},
+          "description": "Per-URI options keyed by the folder `uri` value used in .code-workspace files (canonical scheme). Options apply to requests for that URI and its subpaths (longest match wins, same origin only). Supported option: headers — extra HTTP request headers.",
+          "additionalProperties": {
+            "type": "object",
+            "description": "Options for one workspace folder URI.",
+            "properties": {
+              "headers": {
+                "description": "Extra HTTP headers sent with every request to this URI; they override built-in ones such as Authorization. Accepts a name→value map, a list of \"Name: value\" strings, or a list of {name, value} objects.",
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "description": "Map of header name to value, e.g. {\"X-App-Header\": \"My app header\"}.",
+                    "additionalProperties": { "type": "string" }
+                  },
+                  {
+                    "type": "array",
+                    "description": "List of \"Name: value\" strings, e.g. [\"X-App-Hdr: My app header\"].",
+                    "items": { "type": "string" }
+                  },
+                  {
+                    "type": "array",
+                    "description": "List of {\"name\", \"value\"} objects, e.g. [{\"name\": \"X-App-Hdr\", \"value\": \"My app header\"}].",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": { "type": "string" },
+                        "value": { "type": "string" }
+                      },
+                      "required": ["name", "value"],
+                      "additionalProperties": false
+                    }
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  }
+}
