@@ -2,7 +2,7 @@
   "name": "rws",
   "displayName": "rws (Remote Workspace)",
   "description": "Registers VS Code FileSystemProviders for webdav:// and ssh:// URI schemes so they can be used as workspace folders.",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "publisher": "korcjp",
   "license": "Unlicense",
   "engines": {
@@ -62,8 +62,13 @@
         },
         "rws.sftp.batchMode": {
           "type": "boolean",
+          "default": false,
+          "description": "Pass -o BatchMode=yes to ssh. Off by default: interactive password/passphrase/PIN prompts and host-key confirmation go through VS Code dialogs (see rws.sftp.useVsCodeAskpass). Enable to restrict ssh to non-interactive auth (keys/agent only) and suppress all prompts."
+        },
+        "rws.sftp.useVsCodeAskpass": {
+          "type": "boolean",
           "default": true,
-          "description": "Pass -o BatchMode=yes to ssh (relies on SSH keys/agent; disable to allow interactive password prompts)."
+          "description": "When rws spawns ssh and rws.sftp.batchMode is disabled, route ssh password/passphrase/PIN prompts through VS Code input boxes (entered text is masked) and host-key confirmation through a yes/no dialog (via SSH_ASKPASS). Disable to fall back to plain ssh behavior."
         },
         "rws.webdav.timeoutMs": {
           "type": "number",

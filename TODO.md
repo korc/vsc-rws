@@ -428,6 +428,183 @@ onefile-websrv -listen 127.0.0.1:18080 -map '/dav/=webdav:/tmp/rws-davtest'
       with vsce via deno + the npm shim (user request 2026-12-19;
       moved under tools/ on request — tools/ is vscode-ignored).
 
+## 7. VS Code-native SSH askpass bridge (`RWS_ASKPASS_*`) — planned 2026-12-19
+
+Goal: when rws spawns `ssh` for an sftp session and interactive password
+auth is allowed (`rws.sftp.batchMode` disabled), ssh must prompt through
+VS Code-native dialogs instead of failing silently (ssh runs with piped
+stdio, so a tty password prompt is impossible today).
+
+Mechanism (replicates the built-in git extension's pattern, verified against
+`/usr/share/code/resources/app/extensions/git/dist/`):
+`SSH_ASKPASS=<wrapper>` + `SSH_ASKPASS_REQUIRE=force` → wrapper launches the
+VS Code binary as node (`ELECTRON_RUN_AS_NODE=1`) running an askpass client →
+client POSTs `{prompt}` to rws's OWN IPC server (unix socket on POSIX /
+named pipe on Windows; Node `http` supports both via `socketPath`) → server
+shows `showInputBox({password:true})` (passwords/passphrases) or
+`showQuickPick` yes/no (host keys) → answer written to a temp file →
+wrapper `cat`s it to ssh's stdout. Per user request all env var names use
+the `RWS_` prefix, not the git extension's `VSCODE_GIT_*`:
+`RWS_ASKPASS_HANDLE` (socket), `RWS_ASKPASS_NODE` (code binary),
+`RWS_ASKPASS_MAIN` (client script), `RWS_ASKPASS_PIPE` (temp handoff file).
+
+Design decisions:
+- Own IPC server (not the git extension's): its socket path is not exposed
+  via public API; ours is fully under rws control.
+- Wrapper scripts generated at runtime into globalStorage (mode 0700) —
+  executable bits are not reliably preserved inside a .vsix.
+- Client + classifier + wrapper templates are vscode-free → unit-testable
+  with deno; only the bridge server needs vscode.
+- Threat model: socket is local-user-only (unix socket chmod 0600 / named
+  pipe); any process running as the same user could phish a password —
+  same exposure as the built-in git askpass. Documented in README.
+- Windows: mechanism confirmed via Win32-OpenSSH release notes ("SSH askpass
+  requires SSH_ASKPASS_REQUIRE set to prefer/force", OpenSSH 8.6-based
+  release); the exact .cmd launcher behavior still needs a real Windows test
+  (marked as manual step, cannot verify on this Linux box).
+
+Tasks:
+
+- [x] 7.1 `src/askpassPrompt.js` — pure prompt classifier (passphrase /
+       password / hostkey-yesno / free text) + unit tests
+- [x] 7.2 `src/askpassFiles.js` — pure module: POSIX sh + Windows cmd
+       wrapper templates, socket-path helper + unit tests
+- [x] 7.3 `src/askpassMain.js` — node askpass client: reads
+       `RWS_ASKPASS_HANDLE`/`RWS_ASKPASS_PIPE`, POSTs `{prompt}` to
+       `/askpass`, writes the JSON response to the pipe file, exits 0/1;
+       no vscode dependency
+- [x] 7.4 `src/askpassBridge.js` — AskpassBridge: lazily started HTTP
+       server over unix socket (POSIX, chmod 0600) / named pipe (Windows);
+       `POST /askpass` handler routes via the classifier to
+       `showInputBox({password:true})` / `showQuickPick` / plain input;
+       user cancel → ''; generates wrapper scripts into globalStorage;
+       `sshEnv()` returns the env object for ssh children; `dispose()`
+       closes the server and unlinks the socket
+- [x] 7.5 Wiring:
+  - [x] `sftpTransport.js`: accept `askpassEnv` in opts, merge into the
+        child env (transport stays vscode-free)
+  - [x] `sshProvider._session`: compute askpass env when
+        `rws.sftp.useVsCodeAskpass` (default true) AND `batchMode===false`
+        (BatchMode=yes suppresses all ssh prompts, so askpass is inert
+        otherwise); fall back to no-askpass if the bridge fails
+  - [x] `extension.js`: create the bridge in `activate()`, dispose it with
+        the subscriptions
+  - [x] `package.json`: `rws.sftp.useVsCodeAskpass` setting (boolean,
+        default true) + README description
+- [x] 7.6 Tests:
+  - [x] unit: classifier cases; wrapper template content/permissions helper
+  - [x] gated integration test (skipped when no suitable runtime):
+        fake IPC server + real wrapper + real client via
+        `ELECTRON_RUN_AS_NODE=1 <code binary>`; assert password roundtrip
+        and non-zero wrapper exit on server error
+  - [x] update `tools/package.sh` and the CI workflow test command to
+        `--allow-read --allow-write --allow-run --allow-env` (tests still
+        skip on CI: no VS Code binary there)
+- [x] 7.7 README: settings entry; limitations updates (host-key prompts now
+       interactive when askpass is active; socket threat model; Windows
+       launcher unverified)
+- [x] 7.8 Manual GUI tests (procedure below) — run 2026-12-19 on Xephyr :10
+- [x] 7.9 `deno lint` + full test suite green; stage changes + draft
+       `.gitmessage`
+- [x] 7.10 Show askpass input in plaintext (user request 2026-12-20):
+       drop `password: true` from the bridge input box so typed secrets are
+       visible; note the trade-off in README; GUI-verify with a screenshot
+       (2026-12-20: verified on Xephyr :10 — typed text renders verbatim
+       in the prompt, screenshot askpass-8.png; superseded by 7.11 below)
+- [x] 7.11 Passwords always masked (user decision 2026-12-20, supersedes
+       7.10): restore `password: true` in the askpass bridge input box;
+       README/package.json wording updated; GUI-verify dots in the prompt
+       (2026-12-20: verified on a fresh dev host — typed text renders as
+       dots, screenshot askpass-10.png; note the first reload attempt
+       silently kept the OLD extension code because the dev-host process
+       survived and single-instance forwarding reused it — always restart
+       the dev host process, not just Reload Window, after code changes)
+- [x] 7.12 Mask PIN prompts too (user request 2026-12-20): classify
+       /\bPIN\b/ prompts (word-boundary, so words like "mapping" do not
+       match) as a masked kind in src/askpassPrompt.js; mask in the bridge;
+       unit tests (2026-12-20: 4 classifier cases green, incl.
+       mapping/shipping negative tests)
+- [x] 7.13 Terminate ssh when its folder is removed from the workspace
+       (user request 2026-12-20): SshFileSystemProvider.releaseIfUnused(uri)
+       closes the endpoint session unless another workspace folder still
+       uses it; wire to vscode.workspace.onDidChangeWorkspaceFolders in
+       extension.js; GUI-verify via Explorer right-click → Remove Folder
+       from Workspace → `pgrep ssh -s` empty
+       (2026-12-20: verified live — 2 ssh PIDs before the right-click
+       removal, 0 after; termination is PID-scoped: SftpSession.close()
+       kills only its recorded child handle, never a system-wide match.
+       tools/xctl.py gained --button for right-click automation.)
+- [x] 7.14 Default `rws.sftp.batchMode` to false (user request 2026-12-20):
+       manifest default + sshProvider fallback + sftpTransport default flip;
+       README usage/settings/limitations wording updated; suite green
+       (2026-12-20: 38 unit + live sftp test pass with the flipped default)
+- [x] 7.15 Changelog for v0.0.3 (user request 2026-12-20): add root
+       CHANGELOG.md in VS Code extension convention (version headings +
+       Added/Changed/Fixed sections) covering the v0.0.2→v0.0.3 delta;
+       bump package.json version to 0.0.3; manifest still valid
+       (2026-12-20: version was already bumped to 0.0.3 in the working
+       tree; vsce package produced rws-0.0.3.vsix containing
+       extension/changelog.md)
+- [x] 7.16 Harden askpass IPC endpoint (user choice 2026-12-20:
+       "dir + token"):
+  - [x] POSIX: bind the socket inside a fresh 0700 private directory
+         (closes the listen→chmod race and hides the name from other
+         users); remove dir on dispose
+  - [x] per-session token: bridge generates RWS_ASKPASS_TOKEN, passes it
+         in the ssh child env; client sends it as x-rws-askpass-token;
+         bridge rejects mismatches with 403 without prompting
+  - [x] update unit + integration tests (token required, wrong token
+         fails); README threat-model + CHANGELOG wording
+  - [x] document residual same-user /proc caveat
+       (2026-12-20: socket now bound in a 0700 dir under $TMPDIR, removed
+       on dispose; per-session RWS_ASKPASS_TOKEN checked as
+       x-rws-askpass-token header, 403 without prompt on mismatch;
+       integration test covers happy / 500 / no-token paths; README
+       threat model + CHANGELOG updated. Re-verified live on Xephyr
+       :10 after the change: 0700 socket dir + srw------- socket on
+       disk, dialog shown (token accepted by the real bridge), correct
+       passphrase loads the tree; stale pre-hardening socket removed.)
+
+Manual test procedure (7.8) — run 2026-12-19 per user request: Xephyr
+harness + local sshd, client authenticating with a PASSPHRASE-PROTECTED
+key file (exercises the askpass passphrase path end-to-end):
+
+0. [x] Fixture: generate `test-sshd/id_passphrase` (ed25519, passphrase
+       `rwsTestPass123`), append its .pub to `test-sshd/authorized_keys`,
+       start `sshd -D -e -f test-sshd/sshd_config` (port 2222) in the
+       background; sanity-check the passphrase with
+       `ssh-keygen -y -P rwsTestPass123 -f test-sshd/id_passphrase`.
+1. [x] Dev-host settings (`.vscode-test/user-data-x10/User/settings.json`):
+       `rws.sftp.batchMode` = false, `rws.sftp.extraArgs` =
+       `["-o","StrictHostKeyChecking=no","-o","UserKnownHostsFile=/dev/null",
+       "-i","<repo>/test-sshd/id_passphrase"]` (keep webdav uriOptions).
+2. [x] Workspace file `/tmp/rws-askpass.code-workspace` with folder
+       `sftp://user@127.0.0.1:2222/home/user/workspace/vsc-rws/test-dav`.
+3. [x] Launch `Xephyr :10 -screen 1280x800 -ac`, then
+       `DISPLAY=:10 code --user-data-dir=$PWD/.vscode-test/user-data-x10
+       --extensionDevelopmentPath=$PWD /tmp/rws-askpass.code-workspace`.
+4. [x] Expected: on folder validation a VS Code password input box appears
+       (prompt "Enter passphrase for key …"); drive it with
+       `uv run --with python-xlib python3 tools/xctl.py type rwsTestPass123
+       --display :10` + `key Return`; then the Explorer tree loads
+       (a.txt, sub/, …). Verify with `DISPLAY=:10 import -window root`
+       screenshots + sshd log. (2026-12-19: verified — passphrase input box
+       appeared on folder validation; typing the passphrase + Enter loaded
+       the full tree; sshd accepted SHA256:M25Uk… = id_passphrase.pub.)
+5. [x] Negative path: reload window, enter a WRONG passphrase
+       (`wrongpass`) → clean failure (folder error state, no crash,
+       sshd log shows auth failure). Escape instead → clean cancel.
+       (2026-12-19: wrong passphrase consumed by the prompt; ssh failed
+       client-side (key undecryptable) and gave up — no server-side auth
+       attempt logged, folder left unresolved, extension host alive.
+       NOTE: the dialog stayed open after ssh died (pending bridge
+       promise) and its wrapper/client briefly lingered; hardened with a
+       15-minute request timeout in src/askpassMain.js.)
+6. [x] Regression: `rws.sftp.batchMode` = true with the OLD key
+       (`id_ed25519`) → loads without any prompt (askpass inert).
+       (2026-12-19: verified — tree loaded with no dialog; sshd accepted
+       SHA256:lLLf… = id_ed25519.pub.)
+
 ## Reference docs
 
 All pages below are available in LLM-friendly `.md` form (append `.md` to the
@@ -464,6 +641,13 @@ URL); index at <https://code.visualstudio.com/llms.txt>.
 - **Risks**
   - Workspace Trust (declare `ExtensionKind` / untrusted-workspace support):
     <https://code.visualstudio.com/api/extension-guides/workspace-trust.md>
+- **§7 askpass bridge**
+  - Win32-OpenSSH release notes (SSH askpass requires
+    `SSH_ASKPASS_REQUIRE=prefer|force`):
+    <https://api.github.com/repos/PowerShell/Win32-OpenSSH/releases>
+  - Reference implementation (built-in git extension, shipped with VS Code):
+    `/usr/share/code/resources/app/extensions/git/dist/askpass-main.js`,
+    `ssh-askpass.sh` (implementation detail — rws ships its own copies)
 
 ## Risks / open questions
 

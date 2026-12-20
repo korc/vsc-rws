@@ -10,7 +10,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 echo "== unit tests"
-deno test --no-check --allow-read test/
+deno test --no-check --allow-read --allow-write --allow-run --allow-env test/
 
 echo "== packaging with @vscode/vsce"
 PATH="$PWD/tools/shim:$PATH" \

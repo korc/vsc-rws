@@ -27,8 +27,11 @@ user input and converted to the canonical scheme (see below).
 - Command palette → **Add SSH Folder to Workspace…** — enter the host
   (`user@host[:port]`; the user is optional and `~/.ssh/config` applies)
   and an absolute remote path; `ssh://`-style input is converted to
-  `sftp://`. Requires key-based auth (or agent); passwords are not
-  supported in batch mode.
+  `sftp://`. Key-based auth (or agent) works out of the box; by default
+  (`rws.sftp.batchMode` off) interactive password/passphrase/PIN prompts and
+  host-key confirmation appear as native VS Code dialogs (see
+  `rws.sftp.useVsCodeAskpass`). Enable `rws.sftp.batchMode` to restrict ssh
+  to non-interactive auth.
 - Command palette → **Remove Remote Folders from Workspace** — pick which
   `http://` / `https://` / `sftp://` folders to drop.
 
@@ -52,8 +55,15 @@ re-add the folder or edit the file to a canonical scheme.
 - `rws.sftp.path` (default `sftp`) — path to the sftp binary
 - `rws.sftp.sshPath` (default `ssh`) — path to the ssh binary (reserved)
 - `rws.sftp.extraArgs` (default `[]`) — extra args for every sftp call
-- `rws.sftp.batchMode` (default `true`) — pass `-o BatchMode=yes`; disable to
-  allow interactive password prompts
+- `rws.sftp.batchMode` (default `false`) — pass `-o BatchMode=yes` when
+  enabled: restricts ssh to non-interactive auth (keys/agent only) and
+  suppresses all prompts, including host-key confirmation
+- `rws.sftp.useVsCodeAskpass` (default `true`) — when `batchMode` is
+  disabled, route ssh password/passphrase/PIN prompts through VS Code
+  input boxes (entered text is masked) and host-key confirmation through
+  a yes/no dialog (the extension sets `SSH_ASKPASS` +
+  `SSH_ASKPASS_REQUIRE=force` on the ssh processes it spawns). Disable to
+  fall back to plain ssh behavior.
 - `rws.webdav.timeoutMs` (default `15000`) — HTTP timeout
 - `rws.webdav.uriOptions` — per-URI options keyed by the folder `uri`
   value from the `.code-workspace` file (canonical scheme). Options apply
@@ -82,10 +92,26 @@ re-add the folder or edit the file to a canonical scheme.
   client. No recursive delete.
 - WebDAV `DELETE` only removes files and empty directories (no PROPPATCH-based
   recursive delete).
-- SSH host keys are not accepted interactively: `ssh` runs with piped stdio,
-  so pre-accept the host key (e.g. `ssh-keyscan >> ~/.ssh/known_hosts`) or
-  pass `-o StrictHostKeyChecking=accept-new` (and `-i <key>`) via
+- SSH host keys: with the default settings (`batchMode` off +
+  `useVsCodeAskpass` on), host-key confirmation is offered as a yes/no
+  dialog. With `rws.sftp.batchMode` enabled (or askpass disabled), `ssh`
+  runs with piped stdio and `BatchMode=yes`, so pre-accept the host key
+  (e.g. `ssh-keyscan >> ~/.ssh/known_hosts`) or pass
+  `-o StrictHostKeyChecking=accept-new` (and `-i <key>`) via
   `rws.sftp.extraArgs`.
+- The askpass bridge exposes a local-user-only IPC endpoint: on POSIX the
+  unix socket (mode 0600) is bound inside a fresh 0700 directory under
+  `$TMPDIR`; on Windows a named pipe. Every request must also carry a
+  per-session token (`RWS_ASKPASS_TOKEN`); unauthenticated requests are
+  refused without prompting. A process running as the same user can still
+  connect and read the token from `/proc` — the same trust boundary as
+  VS Code's built-in git askpass. The Windows `.cmd` wrapper is
+  implemented but not yet verified on a real Windows host.
+- Askpass and WebDAV credential prompts both mask entered text; ssh
+  password, passphrase and PIN prompts are masked (user decision
+  2026-12-20).
+- Removing an sftp folder from the workspace terminates its ssh process
+  (the extension kills only the child it spawned, by recorded PID).
 - WebDAV credentials are cached in VS Code SecretStorage (OS keyring). In
   environments without a keyring (e.g. headless sessions) they are cached
   per session only and re-prompted after a reload.

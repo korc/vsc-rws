@@ -22,7 +22,7 @@ jobs:
           deno-version: v2.x
 
       - name: Unit tests
-        run: deno test --no-check --allow-read test/
+        run: deno test --no-check --allow-read --allow-write --allow-run --allow-env test/
 
       - name: Setup Node
         uses: actions/setup-node@v7

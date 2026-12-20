@@ -6,9 +6,16 @@ const { ST, isDirectory } = require('./sftpProtocol.js');
 const { redactUserinfo } = require('./sanitize.js');
 
 class SshFileSystemProvider {
-  constructor(context, log = () => {}) {
+  /**
+   * @param {object} context ExtensionContext
+   * @param {function} log optional line logger
+   * @param {object} [askpassBridge] optional AskpassBridge for native
+   *   password/host-key prompts (only used when batchMode is disabled)
+   */
+  constructor(context, log = () => {}, askpassBridge = null) {
     this._context = context;
     this._log = log;
+    this._askpass = askpassBridge;
     this._emitter = new vscode.EventEmitter();
     this.onDidChangeFile = this._emitter.event;
     // Persistent ssh sessions keyed by endpoint; one process per endpoint,
@@ -51,11 +58,18 @@ class SshFileSystemProvider {
     };
   }
 
-  _session(t) {
-    const key = `${t.user || ''}@${t.host}:${t.port}`;
+  async _session(t) {
+    const key = this._keyFor(t);
     let s = this._sessions.get(key);
     if (!s || s.dead) {
       const cfg = vscode.workspace.getConfiguration('rws.sftp');
+      const batchMode = cfg.get('batchMode', false);
+      // The askpass bridge only matters when BatchMode is off: with
+      // BatchMode=yes ssh suppresses every prompt (passwords and host keys).
+      let askpassEnv = null;
+      if (this._askpass && batchMode === false && cfg.get('useVsCodeAskpass', true)) {
+        askpassEnv = await this._askpass.sshEnv();
+      }
       s = new SftpSession(
         {
           sshPath: cfg.get('sshPath', 'ssh'),
@@ -64,13 +78,55 @@ class SshFileSystemProvider {
           portExplicit: t.portExplicit,
           user: t.user,
           extraArgs: cfg.get('extraArgs', []) || [],
-          batchMode: cfg.get('batchMode', true),
+          batchMode,
+          askpassEnv,
         },
         this._log
       );
       this._sessions.set(key, s);
     }
     return s;
+  }
+
+  /** Session key for a target; matches the key used to cache sessions. */
+  _keyFor(t) {
+    return `${t.user || ''}@${t.host}:${t.port}`;
+  }
+
+  /**
+   * Close the persistent ssh session serving `uri`'s endpoint unless
+   * another workspace folder still uses it. Wired to
+   * onDidChangeWorkspaceFolders so that removing a folder from the
+   * workspace terminates its ssh process. Termination is PID-scoped: the
+   * transport kills only the child process it spawned.
+   */
+  releaseIfUnused(uri) {
+    let key;
+    try {
+      key = this._keyFor(this._target(uri));
+    } catch {
+      return;
+    }
+    for (const f of vscode.workspace.workspaceFolders || []) {
+      if (f.uri.scheme !== 'sftp') {
+        continue;
+      }
+      let k;
+      try {
+        k = this._keyFor(this._target(f.uri));
+      } catch {
+        continue;
+      }
+      if (k === key) {
+        return; // endpoint still referenced by a remaining folder
+      }
+    }
+    const s = this._sessions.get(key);
+    if (s) {
+      this._log(`ssh session ${key} released: folder removed from workspace`);
+      s.close();
+      this._sessions.delete(key);
+    }
   }
 
   _guard(uri, fn) {
@@ -90,7 +146,7 @@ class SshFileSystemProvider {
   stat(uri) {
     const t = this._target(uri);
     return this._guard(uri, async () => {
-      const a = await this._session(t).stat(t.path);
+      const a = await (await this._session(t)).stat(t.path);
       const mtime = a.mtime !== undefined ? a.mtime : Date.now();
       return {
         type: isDirectory(a) ? vscode.FileType.Directory : vscode.FileType.File,
@@ -104,7 +160,7 @@ class SshFileSystemProvider {
   async readDirectory(uri) {
     const t = this._target(uri);
     this._log(`ssh readDirectory ${redactUserinfo(uri.toString(true))} (path=${t.path})`);
-    const entries = await this._guard(uri, () => this._session(t).readDirectory(t.path));
+    const entries = await this._guard(uri, () => this._session(t).then((s) => s.readDirectory(t.path)));
     const out = [];
     for (const e of entries) {
       if (!e.filename || e.filename === '.' || e.filename === '..') {
@@ -118,25 +174,25 @@ class SshFileSystemProvider {
 
   readFile(uri) {
     const t = this._target(uri);
-    return this._guard(uri, () => this._session(t).readFile(t.path));
+    return this._guard(uri, () => this._session(t).then((s) => s.readFile(t.path)));
   }
 
   async writeFile(uri, content) {
     const t = this._target(uri);
-    await this._guard(uri, () => this._session(t).writeFile(t.path, content));
+    await this._guard(uri, () => this._session(t).then((s) => s.writeFile(t.path, content)));
     this._emitter.fire([{ uri, type: vscode.FileChangeType.Changed }]);
   }
 
   async createDirectory(uri) {
     const t = this._target(uri);
-    await this._guard(uri, () => this._session(t).mkdir(t.path));
+    await this._guard(uri, () => this._session(t).then((s) => s.mkdir(t.path)));
     this._emitter.fire([{ uri, type: vscode.FileChangeType.Created }]);
   }
 
   async delete(uri) {
     const t = this._target(uri);
     await this._guard(uri, async () => {
-      const s = this._session(t);
+      const s = await this._session(t);
       // SFTP has no recursive delete; non-empty directories fail server-side.
       let dir = false;
       try {
@@ -156,7 +212,10 @@ class SshFileSystemProvider {
   async rename(oldUri, newUri) {
     const t = this._target(oldUri);
     const dest = this._target(newUri);
-    await this._guard(oldUri, () => this._session(t).rename(t.path, dest.path));
+    await this._guard(oldUri, async () => {
+      const s = await this._session(t);
+      await s.rename(t.path, dest.path);
+    });
     this._emitter.fire([
       { uri: oldUri, type: vscode.FileChangeType.Deleted },
       { uri: newUri, type: vscode.FileChangeType.Created },

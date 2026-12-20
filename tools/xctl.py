@@ -125,6 +125,7 @@ def main():
     ap.add_argument('args', nargs='*')
     ap.add_argument('--display', default=':10')
     ap.add_argument('--clicks', type=int, default=1)
+    ap.add_argument('--button', type=int, default=1, help='X button: 1 left, 3 right')
     args = ap.parse_args()
     d = connect(args.display)
 
@@ -134,7 +135,7 @@ def main():
         d.sync()
     elif args.action == 'click':
         x, y = map(int, args.args[:2])
-        warp_and_click(d, x, y, clicks=args.clicks)
+        warp_and_click(d, x, y, button=args.button, clicks=args.clicks)
     elif args.action == 'type':
         type_text(d, ' '.join(args.args))
     elif args.action == 'key':

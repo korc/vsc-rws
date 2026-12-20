@@ -21,17 +21,22 @@ class SftpError extends Error {
 
 class SftpSession {
   /**
-   * @param {object} opts { sshPath, host, port, portExplicit, user, extraArgs, batchMode }
+   * @param {object} opts { sshPath, host, port, portExplicit, user, extraArgs,
+   *                        batchMode (opt-in: -o BatchMode=yes only when true),
+   *                        askpassEnv? }
+   *   askpassEnv: optional env object (SSH_ASKPASS etc.) merged into the child
+   *   environment so ssh routes prompts through the VS Code askpass bridge.
    * @param {function} log   optional line logger
    */
   constructor(opts, log = () => {}) {
     this.log = log;
     this.dead = false;
+    this._closed = false;
     this.pending = new Map();
     this.nextId = 1;
     this._stderr = '';
     const args = [];
-    if (opts.batchMode !== false) {
+    if (opts.batchMode === true) {
       args.push('-o', 'BatchMode=yes');
     }
     if (opts.portExplicit) {
@@ -40,7 +45,8 @@ class SftpSession {
     args.push(...(opts.extraArgs || []));
     args.push('-T');
     args.push('-s', opts.user ? `${opts.user}@${opts.host}` : opts.host, 'sftp');
-    this.child = spawn(opts.sshPath, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const env = opts.askpassEnv ? { ...process.env, ...opts.askpassEnv } : process.env;
+    this.child = spawn(opts.sshPath, args, { stdio: ['pipe', 'pipe', 'pipe'], env });
     this.parser = new proto.PacketParser((body) => this._onPacket(body));
     this.child.stdout.on('data', (c) => {
       try {
@@ -131,7 +137,7 @@ class SftpSession {
     return new SftpError(st.message || names[st.code] || `sftp status ${st.code}`, st.code);
   }
 
-  async _checkStatus(res, what) {
+  _checkStatus(res, what) {
     if (res.type === proto.RE.STATUS) {
       const st = proto.parseStatus(res.reader);
       if (st.code !== proto.ST.OK) {
@@ -271,10 +277,20 @@ class SftpSession {
   }
 
   close() {
+    if (this._closed) {
+      return;
+    }
+    this._closed = true;
     try {
       this.child.stdin.end();
     } catch {
       // stdin may already be closed
+    }
+    // Terminate exactly the ssh process this session spawned, addressed
+    // by its recorded child handle/PID — never a system-wide pattern
+    // kill that could hit unrelated ssh processes.
+    if (this.child.exitCode === null && this.child.signalCode === null) {
+      this.child.kill('SIGTERM');
     }
   }
 }

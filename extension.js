@@ -3,6 +3,7 @@
 const vscode = require('vscode');
 const { WebdavFileSystemProvider } = require('./src/webdavProvider');
 const { SshFileSystemProvider } = require('./src/sshProvider');
+const { AskpassBridge } = require('./src/askpassBridge');
 const { redactUserinfo } = require('./src/sanitize');
 
 // All schemes accepted from user input, mapped onto the three canonical
@@ -161,16 +162,30 @@ function activate(context) {
   const log = (msg) => logChannel.appendLine(`${new Date().toISOString()} ${msg}`);
   context.subscriptions.push(logChannel);
   log('activating rws extension');
+  const askpass = new AskpassBridge(context, log);
   const webdav = new WebdavFileSystemProvider(context, log);
-  const ssh = new SshFileSystemProvider(context, log);
+  const ssh = new SshFileSystemProvider(context, log, askpass);
   context.subscriptions.push(
     vscode.workspace.registerFileSystemProvider('http', webdav, { isCaseSensitive: true }),
     vscode.workspace.registerFileSystemProvider('https', webdav, { isCaseSensitive: true }),
     vscode.workspace.registerFileSystemProvider('sftp', ssh, { isCaseSensitive: true }),
+    askpass,
     webdav,
     ssh
   );
   registerCommands(context, logChannel);
+  // Terminates the ssh process behind a folder when that folder is removed
+  // from the workspace (Explorer right-click → Remove Folder from
+  // Workspace, the Remove Remote Folders command, or manual file edits).
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeWorkspaceFolders((e) => {
+      for (const f of e.removed) {
+        if (f.uri.scheme === 'sftp') {
+          ssh.releaseIfUnused(f.uri);
+        }
+      }
+    })
+  );
 }
 function deactivate() {}
 
